@@ -662,6 +662,8 @@ const persian: Readonly<Record<string, string>> = {
   "DESCRIPTION": "توضیحات",
   "Remove AI member?": "عضو هوش مصنوعی حذف شود؟",
   "This AI identity will lose its connection to the project, but it will remain in the workspace.": "اتصال این هویت هوش مصنوعی به پروژه قطع می‌شود، اما در فضای کاری باقی می‌ماند.",
+  "AI": "هوش مصنوعی",
+  "Name": "نام",
 
 };
 

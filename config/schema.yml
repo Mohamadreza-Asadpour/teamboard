@@ -788,6 +788,16 @@ paths:
       operationId: v1_workspaces_ai_identities_retrieve
       summary: List workspace AI identities
       parameters:
+      - in: query
+        name: page
+        schema:
+          type: integer
+        description: Page number (starts at 1).
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+        description: 'Number of results per page (default: 20; maximum: 100).'
       - in: path
         name: slug
         schema:
@@ -804,6 +814,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedAIIdentity'
           description: ''
+        '401':
+          description: Authentication credentials are missing or invalid.
+        '404':
+          description: Workspace or membership was not found.
     post:
       operationId: v1_workspaces_ai_identities_create
       summary: Create workspace AI identity
@@ -836,6 +850,16 @@ paths:
               schema:
                 $ref: '#/components/schemas/AIIdentity'
           description: ''
+        '400':
+          description: Request validation failed.
+        '401':
+          description: Authentication credentials are missing or invalid.
+        '403':
+          description: Only workspace owners and admins can create AI identities.
+        '404':
+          description: Workspace or membership was not found.
+        '429':
+          description: Request was throttled.
   /api/v1/workspaces/{slug}/calendar/:
     get:
       operationId: calendar_workspace_events_list
@@ -1730,6 +1754,16 @@ paths:
       operationId: v1_workspaces_projects_ai_members_retrieve
       summary: List project AI members
       parameters:
+      - in: query
+        name: page
+        schema:
+          type: integer
+        description: Page number (starts at 1).
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+        description: 'Number of results per page (default: 20; maximum: 100).'
       - in: path
         name: project_id
         schema:
@@ -1752,6 +1786,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedProjectAIMembership'
           description: ''
+        '401':
+          description: Authentication credentials are missing or invalid.
+        '404':
+          description: Project or membership was not found.
     post:
       operationId: v1_workspaces_projects_ai_members_create
       summary: Add AI member to project
@@ -1790,6 +1828,16 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProjectAIMembership'
           description: ''
+        '400':
+          description: Request validation failed or AI identity is already assigned.
+        '401':
+          description: Authentication credentials are missing or invalid.
+        '403':
+          description: The user is not a project manager.
+        '404':
+          description: Project, membership, or AI identity was not found.
+        '429':
+          description: Request was throttled.
   /api/v1/workspaces/{slug}/projects/{project_id}/ai-members/{membership_id}/:
     delete:
       operationId: v1_workspaces_projects_ai_members_destroy
@@ -1819,6 +1867,12 @@ paths:
       responses:
         '204':
           description: No response body
+        '401':
+          description: Authentication credentials are missing or invalid.
+        '403':
+          description: The user is not a project manager.
+        '404':
+          description: Project, membership, or AI membership was not found.
   /api/v1/workspaces/{slug}/projects/{project_id}/calendar/:
     get:
       operationId: calendar_project_events_list

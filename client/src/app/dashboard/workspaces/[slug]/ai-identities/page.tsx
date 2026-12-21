@@ -32,15 +32,11 @@ export default function AIIdentitiesPage() {
   const [createError, setCreateError] = useState<string | null>(null);
   const [createSuccess, setCreateSuccess] = useState(false);
 
-  const canCreate =
-    workspace.role === "owner" || workspace.role === "admin";
-
+  const canCreate = workspace.role === "owner" || workspace.role === "admin";
+  const isPageLoading = isAuthLoading || Boolean(accessToken && isLoading);
   useEffect(() => {
     if (isAuthLoading) return;
-    if (!accessToken) {
-      setIsLoading(false);
-      return;
-    }
+    if (!accessToken) return;
 
     const token = accessToken;
     let cancelled = false;
@@ -103,14 +99,10 @@ export default function AIIdentitiesPage() {
     setCreateSuccess(false);
 
     try {
-      await createWorkspaceAIIdentity(
-        accessToken,
-        workspace.slug,
-        {
-          name: trimmedName,
-          description,
-        },
-      );
+      await createWorkspaceAIIdentity(accessToken, workspace.slug, {
+        name: trimmedName,
+        description,
+      });
 
       setName("");
       setDescription("");
@@ -119,9 +111,7 @@ export default function AIIdentitiesPage() {
       setReloadKey((value) => value + 1);
     } catch (err) {
       setCreateError(
-        err instanceof ApiError
-          ? err.message
-          : "Unable to create AI identity.",
+        err instanceof ApiError ? err.message : "Unable to create AI identity.",
       );
     } finally {
       setIsCreating(false);
@@ -133,9 +123,7 @@ export default function AIIdentitiesPage() {
       <header className={styles.heading}>
         <div>
           <h2>{ui("AI identities")}</h2>
-          <p>
-            {ui("Manage AI identities available in this workspace.")}
-          </p>
+          <p>{ui("Manage AI identities available in this workspace.")}</p>
         </div>
         <span className={styles.count}>
           {formatNumber(count)} {ui("AI identities")}
@@ -194,7 +182,7 @@ export default function AIIdentitiesPage() {
         </form>
       )}
 
-      {isLoading ? (
+      {isPageLoading ? (
         <div className={styles.status} role="status">
           {ui("Loading AI identities...")}
         </div>
@@ -229,7 +217,7 @@ export default function AIIdentitiesPage() {
                     <td>
                       <div className={styles.identity}>
                         <span className={styles.avatar} aria-hidden="true">
-                          AI
+                          {ui("AI")}
                         </span>
                         <strong>{identity.name}</strong>
                       </div>
@@ -253,14 +241,12 @@ export default function AIIdentitiesPage() {
               <article className={styles.mobileCard} key={identity.id}>
                 <div className={styles.identity}>
                   <span className={styles.avatar} aria-hidden="true">
-                    AI
+                    {ui("AI")}
                   </span>
                   <strong>{identity.name}</strong>
                 </div>
                 {identity.description && (
-                  <p className={styles.description}>
-                    {identity.description}
-                  </p>
+                  <p className={styles.description}>{identity.description}</p>
                 )}
                 <small>
                   {ui("Created")}{" "}
@@ -280,9 +266,7 @@ export default function AIIdentitiesPage() {
               <button
                 type="button"
                 disabled={!hasPrevious}
-                onClick={() =>
-                  setPage((value) => Math.max(1, value - 1))
-                }
+                onClick={() => setPage((value) => Math.max(1, value - 1))}
               >
                 {ui("Previous")}
               </button>

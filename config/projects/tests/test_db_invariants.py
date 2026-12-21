@@ -6,9 +6,16 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connections, transaction
 from django.test import TransactionTestCase
 
-from projects.models import AIIdentity, Project, ProjectAIMembership, ProjectMembership
-from workspaces.models import Workspace, WorkspaceMembership
+from rest_framework.exceptions import ValidationError
 
+from projects.models import (
+    AIIdentity,
+    Project,
+    ProjectAIMembership,
+    ProjectMembership,
+)
+from projects.services import add_project_ai_member
+from workspaces.models import Workspace, WorkspaceMembership
 
 User = get_user_model()
 
@@ -530,6 +537,51 @@ class ProjectDatabaseInvariantTests(TransactionTestCase):
             "membership": membership,
         }
 
+    def test_concurrent_ai_membership_creation_creates_only_one_membership(self):
+        data = self.create_ai_relationship_fixture()
+
+        barrier = Barrier(2)
+
+        owner_id = data["membership"].project.created_by_id
+        project_id = data["first_project"].pk
+        workspace_slug = data["first_workspace"].slug
+        identity_id = data["second_identity"].pk
+
+        def add_membership():
+            connections.close_all()
+            try:
+                actor = User.objects.get(pk=owner_id)
+                barrier.wait(timeout=10)
+
+                try:
+                    add_project_ai_member(
+                        workspace_slug=workspace_slug,
+                        project_id=project_id,
+                        actor=actor,
+                        ai_identity_id=identity_id,
+                    )
+                    return "created"
+                except ValidationError:
+                    return "rejected"
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(
+                lambda _: add_membership(),
+                range(2),
+            ))
+
+        self.assertCountEqual(results, ["created", "rejected"])
+
+        self.assertEqual(
+            ProjectAIMembership.objects.filter(
+                project_id=project_id,
+                ai_identity_id=identity_id,
+            ).count(),
+            1,
+        )
+
     def test_cannot_move_ai_identity_to_another_workspace(self):
         data = self.create_ai_relationship_fixture()
 
@@ -609,16 +661,80 @@ class ProjectDatabaseInvariantTests(TransactionTestCase):
     def test_deleting_project_cascades_ai_membership_but_preserves_identity(self):
         data = self.create_ai_relationship_fixture()
 
+        identity = data["first_identity"]
+
+        second_membership = ProjectAIMembership.objects.create(
+            project=data["second_project"],
+            ai_identity=identity,
+        )
+
+        first_membership_id = data["membership"].pk
+        second_membership_id = second_membership.pk
         project_id = data["first_project"].pk
-        identity_id = data["first_identity"].pk
+        identity_id = identity.pk
 
         Project.objects.filter(pk=project_id).delete()
 
         self.assertFalse(
             ProjectAIMembership.objects.filter(
-                project_id=project_id,
+                pk=first_membership_id,
             ).exists()
         )
         self.assertTrue(
             AIIdentity.objects.filter(pk=identity_id).exists()
+        )
+        self.assertTrue(
+            ProjectAIMembership.objects.filter(
+                pk=second_membership_id,
+            ).exists()
+        )
+    def test_deleting_ai_identity_cascades_memberships(self):
+        data = self.create_ai_relationship_fixture()
+
+        identity_id = data["first_identity"].pk
+        membership_id = data["membership"].pk
+
+        AIIdentity.objects.filter(pk=identity_id).delete()
+
+        self.assertFalse(
+            AIIdentity.objects.filter(pk=identity_id).exists()
+        )
+        self.assertFalse(
+            ProjectAIMembership.objects.filter(
+                pk=membership_id,
+            ).exists()
+        )
+
+
+    def test_deleting_workspace_cascades_ai_identities_and_memberships(self):
+        data = self.create_ai_relationship_fixture()
+
+        workspace_id = data["first_workspace"].pk
+        identity_ids = [
+            data["first_identity"].pk,
+            data["second_identity"].pk,
+        ]
+        membership_id = data["membership"].pk
+
+        Workspace.objects.filter(pk=workspace_id).delete()
+
+        self.assertFalse(
+            AIIdentity.objects.filter(
+                workspace_id=workspace_id,
+            ).exists()
+        )
+        self.assertFalse(
+            ProjectAIMembership.objects.filter(
+                pk=membership_id,
+            ).exists()
+        )
+        self.assertFalse(
+            AIIdentity.objects.filter(pk__in=identity_ids).exists()
+        )
+
+        # The foreign workspace and its AI identity must remain intact.
+        self.assertTrue(
+            AIIdentity.objects.filter(
+                pk=data["foreign_identity"].pk,
+            ).exists()
         )

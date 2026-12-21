@@ -2,12 +2,21 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.db.models import Prefetch, Q
 from django.shortcuts import get_object_or_404
+
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+)
+
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
-from drf_spectacular.utils import extend_schema, extend_schema_view
 
+from projects.access import get_workspace_project_membership_or_404
 from projects.models import (
     AIIdentity,
     Project,
@@ -15,38 +24,53 @@ from projects.models import (
     ProjectMembership,
 )
 from projects.services import (
-    create_project,
-    update_project,
+    add_project_ai_member,
     add_project_member,
     change_project_member_role,
-    remove_project_member,
+    create_ai_identity,
+    create_project,
     delete_project,
     leave_project,
-    create_ai_identity,
-    add_project_ai_member,
     remove_project_ai_member,
+    remove_project_member,
+    update_project,
 )
-from projects.access import get_workspace_project_membership_or_404
 from workspaces.access import get_membership_or_404
 from workspaces.models import Workspace
 
 from .pagination import ProjectPageNumberPagination
 from .serializers import (
-    ProjectSerializer,
-    ProjectCreateSerializer,
-    ProjectUpdateSerializer,
+    AIIdentityCreateSerializer,
+    AIIdentitySerializer,
+    PaginatedAIIdentitySerializer,
+    PaginatedProjectAIMembershipSerializer,
+    PaginatedProjectMembershipSerializer,
     PaginatedProjectSerializer,
-    ProjectMembershipSerializer,
+    ProjectAIAddSerializer,
+    ProjectAIMembershipSerializer,
+    ProjectCreateSerializer,
     ProjectMemberAddSerializer,
     ProjectMemberRoleUpdateSerializer,
-    PaginatedProjectMembershipSerializer,
-    AIIdentitySerializer,
-    AIIdentityCreateSerializer,
-    PaginatedAIIdentitySerializer,
-    ProjectAIMembershipSerializer,
-    ProjectAIAddSerializer,
-    PaginatedProjectAIMembershipSerializer,
+    ProjectMembershipSerializer,
+    ProjectSerializer,
+    ProjectUpdateSerializer,
 )
+
+
+AI_LIST_PAGINATION_PARAMETERS = [
+    OpenApiParameter(
+        name="page",
+        type=OpenApiTypes.INT,
+        location=OpenApiParameter.QUERY,
+        description="Page number (starts at 1).",
+    ),
+    OpenApiParameter(
+        name="page_size",
+        type=OpenApiTypes.INT,
+        location=OpenApiParameter.QUERY,
+        description="Number of results per page (default: 20; maximum: 100).",
+    ),
+]
 
 
 @extend_schema_view(
@@ -83,7 +107,11 @@ class ProjectListCreateView(generics.GenericAPIView):
     def get_queryset(self):
         membership = self.get_workspace_membership()
         workspace = membership.workspace
-        visibility = Q() if membership.role in {"owner", "admin"} else Q(memberships__user=self.request.user)
+        visibility = (
+            Q()
+            if membership.role in {"owner", "admin"}
+            else Q(memberships__user=self.request.user)
+        )
 
         return (
             Project.objects.filter(
@@ -137,7 +165,11 @@ class ProjectListCreateView(generics.GenericAPIView):
                 )
         except IntegrityError as exc:
             if (
-                getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None)
+                getattr(
+                    getattr(exc.__cause__, "diag", None),
+                    "constraint_name",
+                    None,
+                )
                 != "unique_project_name_per_workspace"
             ):
                 raise
@@ -203,7 +235,10 @@ class ProjectDetailView(generics.GenericAPIView):
         return Response(serializer.data)
 
     def patch(self, request, *args, **kwargs):
-        self.get_project_membership(roles={ProjectMembership.Role.MANAGER})
+        self.get_project_membership(
+            roles={ProjectMembership.Role.MANAGER}
+        )
+
         serializer = ProjectUpdateSerializer(
             data=request.data,
             partial=True,
@@ -211,8 +246,10 @@ class ProjectDetailView(generics.GenericAPIView):
         serializer.is_valid(raise_exception=True)
 
         project = update_project(
-            workspace_slug=self.kwargs["slug"], project_id=self.kwargs["project_id"],
-            actor=request.user, changes=serializer.validated_data,
+            workspace_slug=self.kwargs["slug"],
+            project_id=self.kwargs["project_id"],
+            actor=request.user,
+            changes=serializer.validated_data,
         )
 
         return Response(
@@ -430,13 +467,35 @@ class ProjectLeaveView(generics.GenericAPIView):
     get=extend_schema(
         tags=["AI Members"],
         summary="List workspace AI identities",
-        responses={200: PaginatedAIIdentitySerializer},
+        parameters=AI_LIST_PAGINATION_PARAMETERS,
+        responses={
+            200: PaginatedAIIdentitySerializer,
+            401: OpenApiResponse(
+                description="Authentication credentials are missing or invalid."
+            ),
+            404: OpenApiResponse(
+                description="Workspace or membership was not found."
+            ),
+        },
     ),
     post=extend_schema(
         tags=["AI Members"],
         summary="Create workspace AI identity",
         request=AIIdentityCreateSerializer,
-        responses={201: AIIdentitySerializer},
+        responses={
+            201: AIIdentitySerializer,
+            400: OpenApiResponse(description="Request validation failed."),
+            401: OpenApiResponse(
+                description="Authentication credentials are missing or invalid."
+            ),
+            403: OpenApiResponse(
+                description="Only workspace owners and admins can create AI identities."
+            ),
+            404: OpenApiResponse(
+                description="Workspace or membership was not found."
+            ),
+            429: OpenApiResponse(description="Request was throttled."),
+        },
     ),
 )
 class AIIdentityListCreateView(generics.GenericAPIView):
@@ -491,13 +550,39 @@ class AIIdentityListCreateView(generics.GenericAPIView):
     get=extend_schema(
         tags=["AI Members"],
         summary="List project AI members",
-        responses={200: PaginatedProjectAIMembershipSerializer},
+        parameters=AI_LIST_PAGINATION_PARAMETERS,
+        responses={
+            200: PaginatedProjectAIMembershipSerializer,
+            401: OpenApiResponse(
+                description="Authentication credentials are missing or invalid."
+            ),
+            404: OpenApiResponse(
+                description="Project or membership was not found."
+            ),
+        },
     ),
     post=extend_schema(
         tags=["AI Members"],
         summary="Add AI member to project",
         request=ProjectAIAddSerializer,
-        responses={201: ProjectAIMembershipSerializer},
+        responses={
+            201: ProjectAIMembershipSerializer,
+            400: OpenApiResponse(
+                description=(
+                    "Request validation failed or AI identity is already assigned."
+                )
+            ),
+            401: OpenApiResponse(
+                description="Authentication credentials are missing or invalid."
+            ),
+            403: OpenApiResponse(
+                description="The user is not a project manager."
+            ),
+            404: OpenApiResponse(
+                description="Project, membership, or AI identity was not found."
+            ),
+            429: OpenApiResponse(description="Request was throttled."),
+        },
     ),
 )
 class ProjectAIMemberListCreateView(generics.GenericAPIView):
@@ -560,7 +645,18 @@ class ProjectAIMemberListCreateView(generics.GenericAPIView):
 @extend_schema(
     tags=["AI Members"],
     summary="Remove AI member from project",
-    responses={204: None},
+    responses={
+        204: None,
+        401: OpenApiResponse(
+            description="Authentication credentials are missing or invalid."
+        ),
+        403: OpenApiResponse(
+            description="The user is not a project manager."
+        ),
+        404: OpenApiResponse(
+            description="Project, membership, or AI membership was not found."
+        ),
+    },
 )
 class ProjectAIMemberRemoveView(generics.GenericAPIView):
     permission_classes = [permissions.IsAuthenticated]

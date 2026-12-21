@@ -29,18 +29,23 @@ type Action = { kind: "role" | "remove"; member: ProjectMember };
 
 export default function ProjectMembersPage() {
   const { ui, formatDate, formatNumber } = useWorkspaceLocale();
-  const joinedDate = (date: string) => formatDate(date, { month: "short", day: "2-digit", year: "numeric" });
+  const joinedDate = (date: string) =>
+    formatDate(date, { month: "short", day: "2-digit", year: "numeric" });
   const workspace = useWorkspace();
   const { project, updateProject } = useProjectContext();
   const { accessToken, isLoading: isAuthLoading } = useAuth();
   const permissions = projectPermissions(workspace.role, project.role);
   const [result, setResult] = useState<PaginatedProjectMembers | null>(null);
-  const [aiResult, setAiResult] = useState<PaginatedProjectAIMembers | null>(null);
+  const [aiResult, setAiResult] = useState<PaginatedProjectAIMembers | null>(
+    null,
+  );
   const [aiPage, setAiPage] = useState(1);
   const [aiReload, setAiReload] = useState(0);
   const [aiLoading, setAiLoading] = useState(true);
   const [aiError, setAiError] = useState("");
-  const [aiRemoving, setAiRemoving] = useState<ProjectAIMembership | null>(null);
+  const [aiRemoving, setAiRemoving] = useState<ProjectAIMembership | null>(
+    null,
+  );
   const [aiRemoveBusy, setAiRemoveBusy] = useState(false);
   const [aiRemoveError, setAiRemoveError] = useState("");
   const [page, setPage] = useState(1);
@@ -53,12 +58,14 @@ export default function ProjectMembersPage() {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [blocked, setBlocked] = useState(false);
+
+  const isMembersLoading = isAuthLoading || Boolean(accessToken && loading);
+
+  const isAIMembersLoading = isAuthLoading || Boolean(accessToken && aiLoading);
+
   useEffect(() => {
     if (isAuthLoading) return;
-    if (!accessToken) {
-      setLoading(false);
-      return;
-    }
+    if (!accessToken) return;
     let cancelled = false;
     async function load() {
       setLoading(true);
@@ -92,10 +99,7 @@ export default function ProjectMembersPage() {
   }, [accessToken, isAuthLoading, workspace.slug, project.id, page, reload]);
   useEffect(() => {
     if (isAuthLoading) return;
-    if (!accessToken) {
-      setAiLoading(false);
-      return;
-    }
+    if (!accessToken) return;
 
     let cancelled = false;
 
@@ -114,15 +118,12 @@ export default function ProjectMembersPage() {
         if (!cancelled) {
           if (!data.results.length && aiPage > 1)
             setAiPage((value) => value - 1);
-          else
-            setAiResult(data);
+          else setAiResult(data);
         }
       } catch (err) {
         if (!cancelled) {
           setAiError(
-            err instanceof Error
-              ? err.message
-              : "Unable to load AI members.",
+            err instanceof Error ? err.message : "Unable to load AI members.",
           );
         }
       } finally {
@@ -135,7 +136,14 @@ export default function ProjectMembersPage() {
     return () => {
       cancelled = true;
     };
-  }, [accessToken, isAuthLoading, workspace.slug, project.id, aiPage, aiReload]);
+  }, [
+    accessToken,
+    isAuthLoading,
+    workspace.slug,
+    project.id,
+    aiPage,
+    aiReload,
+  ]);
   async function confirmAIRemoval() {
     if (!aiRemoving || !accessToken || aiRemoveBusy) return;
 
@@ -156,17 +164,12 @@ export default function ProjectMembersPage() {
     } catch (err) {
       const fields = err instanceof ApiError ? err.errors : null;
       const message = fields
-        ? [fields.detail, fields.membership_id]
-            .filter(Boolean)
-            .flat()
-            .join(" ")
+        ? [fields.detail, fields.membership_id].filter(Boolean).flat().join(" ")
         : "";
 
       setAiRemoveError(
         message ||
-          (err instanceof Error
-            ? err.message
-            : "Unable to remove AI member."),
+          (err instanceof Error ? err.message : "Unable to remove AI member."),
       );
     } finally {
       setAiRemoveBusy(false);
@@ -243,7 +246,9 @@ export default function ProjectMembersPage() {
       />
       <span className={styles.email}>
         {member.user_email}
-        {member.is_current_user && <small className={styles.you}>{ui("You")}</small>}
+        {member.is_current_user && (
+          <small className={styles.you}>{ui("You")}</small>
+        )}
       </span>
     </div>
   );
@@ -252,17 +257,23 @@ export default function ProjectMembersPage() {
       <header className={styles.sectionHeader}>
         <div>
           <h2>{ui("Members")}</h2>
-          <p className={styles.muted}>{ui("People who can work on this project.")}</p>
+          <p className={styles.muted}>
+            {ui("People who can work on this project.")}
+          </p>
         </div>
         {permissions.canManage && (
           <button
             className={styles.primaryButton}
             onClick={() => setAdding(true)}
-          >{ui("Add member")}</button>
+          >
+            {ui("Add member")}
+          </button>
         )}
       </header>
-      {loading ? (
-        <div className={styles.status} role="status">{ui("Loading members…")}</div>
+      {isMembersLoading ? (
+        <div className={styles.status} role="status">
+          {ui("Loading members…")}
+        </div>
       ) : error ? (
         <div className={styles.status}>
           <p className={styles.alert} role="alert">
@@ -271,7 +282,9 @@ export default function ProjectMembersPage() {
           <button
             className={styles.secondaryButton}
             onClick={() => setReload((value) => value + 1)}
-          >{ui("Try again")}</button>
+          >
+            {ui("Try again")}
+          </button>
         </div>
       ) : (
         <div className={styles.tableCard}>
@@ -291,9 +304,14 @@ export default function ProjectMembersPage() {
                     <td>{identity(member)}</td>
                     <td>
                       <span
-                        className={`${styles.badge} ${member.role === "manager" ? styles.manager : ""}`} data-role-tone={member.role === "member" ? "member" : undefined}
+                        className={`${styles.badge} ${member.role === "manager" ? styles.manager : ""}`}
+                        data-role-tone={
+                          member.role === "member" ? "member" : undefined
+                        }
                       >
-                        {member.role === "manager" ? ui("Manager") : ui("Member")}
+                        {member.role === "manager"
+                          ? ui("Manager")
+                          : ui("Member")}
                       </span>
                     </td>
                     <td>{joinedDate(member.joined_at)}</td>
@@ -312,21 +330,29 @@ export default function ProjectMembersPage() {
                 </div>
                 <div className={styles.memberMeta}>
                   <span
-                    className={`${styles.badge} ${member.role === "manager" ? styles.manager : ""}`} data-role-tone={member.role === "member" ? "member" : undefined}
+                    className={`${styles.badge} ${member.role === "manager" ? styles.manager : ""}`}
+                    data-role-tone={
+                      member.role === "member" ? "member" : undefined
+                    }
                   >
                     {member.role === "manager" ? ui("Manager") : ui("Member")}
                   </span>
-                  <small>{ui("Joined")} {joinedDate(member.joined_at)}</small>
+                  <small>
+                    {ui("Joined")} {joinedDate(member.joined_at)}
+                  </small>
                 </div>
               </article>
             ))}
           </div>
           <div className={styles.pagination}>
-              <span>
-              {ui("Showing")} {formatNumber(result?.results.length ? (page - 1) * 20 + 1 : 0)}–
-              {formatNumber(result?.results.length
-                ? (page - 1) * 20 + result.results.length
-                : 0)}{" "}
+            <span>
+              {ui("Showing")}{" "}
+              {formatNumber(result?.results.length ? (page - 1) * 20 + 1 : 0)}–
+              {formatNumber(
+                result?.results.length
+                  ? (page - 1) * 20 + result.results.length
+                  : 0,
+              )}{" "}
               {ui("of")} {formatNumber(result?.count ?? 0)}
             </span>
             <div className={styles.paginationButtons}>
@@ -334,12 +360,16 @@ export default function ProjectMembersPage() {
                 className={styles.secondaryButton}
                 disabled={!result?.previous}
                 onClick={() => setPage((value) => value - 1)}
-              >{ui("Previous")}</button>
+              >
+                {ui("Previous")}
+              </button>
               <button
                 className={styles.secondaryButton}
                 disabled={!result?.next}
                 onClick={() => setPage((value) => value + 1)}
-              >{ui("Next")}</button>
+              >
+                {ui("Next")}
+              </button>
             </div>
           </div>
         </div>
@@ -362,7 +392,7 @@ export default function ProjectMembersPage() {
           )}
         </header>
 
-        {aiLoading ? (
+        {isAIMembersLoading ? (
           <div className={styles.status} role="status">
             {ui("Loading AI members...")}
           </div>
@@ -390,9 +420,9 @@ export default function ProjectMembersPage() {
                   <table className={styles.table}>
                     <thead>
                       <tr>
-                        <th>{ui("AI IDENTITY")}</th>
-                        <th>{ui("DESCRIPTION")}</th>
-                        <th>{ui("JOINED")}</th>
+                        <th>{ui("AI identity")}</th>
+                        <th>{ui("Description")}</th>
+                        <th>{ui("Joined")}</th>
                         <th aria-label={ui("Actions")} />
                       </tr>
                     </thead>
@@ -401,8 +431,11 @@ export default function ProjectMembersPage() {
                         <tr key={member.id}>
                           <td>
                             <div className={styles.memberIdentity}>
-                              <span className={styles.avatar} aria-hidden="true">
-                                AI
+                              <span
+                                className={styles.avatar}
+                                aria-hidden="true"
+                              >
+                                {ui("AI")}
                               </span>
                               <span className={styles.email}>
                                 {member.ai_name}
@@ -441,11 +474,9 @@ export default function ProjectMembersPage() {
                       <div className={styles.mobileTitle}>
                         <div className={styles.memberIdentity}>
                           <span className={styles.avatar} aria-hidden="true">
-                            AI
+                            {ui("AI")}
                           </span>
-                          <span className={styles.email}>
-                            {member.ai_name}
-                          </span>
+                          <span className={styles.email}>{member.ai_name}</span>
                         </div>
                         {permissions.canManage && (
                           <button
@@ -461,9 +492,7 @@ export default function ProjectMembersPage() {
                         )}
                       </div>
                       {member.ai_description && (
-                        <p className={styles.muted}>
-                          {member.ai_description}
-                        </p>
+                        <p className={styles.muted}>{member.ai_description}</p>
                       )}
                       <div className={styles.memberMeta}>
                         <small>
@@ -480,9 +509,7 @@ export default function ProjectMembersPage() {
               <span>
                 {ui("Showing")}{" "}
                 {formatNumber(
-                  aiResult?.results.length
-                    ? (aiPage - 1) * 20 + 1
-                    : 0,
+                  aiResult?.results.length ? (aiPage - 1) * 20 + 1 : 0,
                 )}
                 {"–"}
                 {formatNumber(
@@ -588,12 +615,18 @@ export default function ProjectMembersPage() {
                 ? ui("Can’t change this role")
                 : ui("Can’t remove this member")
               : action.kind === "role"
-                ? ui("Make {0}?", action.member.role === "manager" ? "member" : "manager")
+                ? ui(
+                    "Make {0}?",
+                    action.member.role === "manager" ? "member" : "manager",
+                  )
                 : ui("Remove {0}?", action.member.user_email)
           }
           description={
             action.kind === "remove"
-              ? ui("They’ll lose access to {0} right away. They’ll stay in the workspace.", project.name)
+              ? ui(
+                  "They’ll lose access to {0} right away. They’ll stay in the workspace.",
+                  project.name,
+                )
               : ui("Update the project role for {0}.", action.member.user_email)
           }
           busy={busy}

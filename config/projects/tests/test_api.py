@@ -1488,6 +1488,138 @@ class AIIdentityAPITests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
+
+    def test_ai_identity_list_supports_pagination(self):
+        identities = [
+            AIIdentity.objects.create(
+                workspace=self.workspace,
+                name=f"AI Assistant {index}",
+                created_by=self.owner,
+            )
+            for index in range(3)
+        ]
+
+        self.client.force_authenticate(user=self.owner)
+
+        first_page = self.client.get(
+            self.identity_url,
+            {"page": 1, "page_size": 2},
+        )
+        second_page = self.client.get(
+            self.identity_url,
+            {"page": 2, "page_size": 2},
+        )
+
+        self.assertEqual(first_page.status_code, status.HTTP_200_OK)
+        self.assertEqual(second_page.status_code, status.HTTP_200_OK)
+
+        self.assertEqual(first_page.data["count"], 3)
+        self.assertEqual(len(first_page.data["results"]), 2)
+        self.assertIsNotNone(first_page.data["next"])
+
+        self.assertEqual(len(second_page.data["results"]), 1)
+        self.assertIsNone(second_page.data["next"])
+
+        returned_ids = {
+            item["id"]
+            for page in (first_page, second_page)
+            for item in page.data["results"]
+        }
+
+        self.assertSetEqual(
+            returned_ids,
+            {str(identity.pk) for identity in identities},
+        )
+
+
+    def test_project_ai_member_list_supports_pagination(self):
+        identities = [
+            AIIdentity.objects.create(
+                workspace=self.workspace,
+                name=f"Project AI {index}",
+                created_by=self.owner,
+            )
+            for index in range(3)
+        ]
+
+        for identity in identities:
+            ProjectAIMembership.objects.create(
+                project=self.project,
+                ai_identity=identity,
+            )
+
+        self.client.force_authenticate(user=self.owner)
+
+        first_page = self.client.get(
+            self.project_ai_url,
+            {"page": 1, "page_size": 2},
+        )
+        second_page = self.client.get(
+            self.project_ai_url,
+            {"page": 2, "page_size": 2},
+        )
+
+        self.assertEqual(first_page.status_code, status.HTTP_200_OK)
+        self.assertEqual(second_page.status_code, status.HTTP_200_OK)
+
+        self.assertEqual(first_page.data["count"], 3)
+        self.assertEqual(len(first_page.data["results"]), 2)
+        self.assertIsNotNone(first_page.data["next"])
+
+        self.assertEqual(len(second_page.data["results"]), 1)
+        self.assertIsNone(second_page.data["next"])
+
+        returned_ids = {
+            item["ai_identity_id"]
+            for page in (first_page, second_page)
+            for item in page.data["results"]
+        }
+
+        self.assertSetEqual(
+            returned_ids,
+            {str(identity.pk) for identity in identities},
+        )
+    def test_ai_pagination_enforces_max_page_size(self):
+        identities = [
+            AIIdentity.objects.create(
+                workspace=self.workspace,
+                name=f"AI Assistant {index}",
+                created_by=self.owner,
+            )
+            for index in range(101)
+        ]
+
+        ProjectAIMembership.objects.bulk_create([
+            ProjectAIMembership(
+                project=self.project,
+                ai_identity=identity,
+            )
+            for identity in identities
+        ])
+
+        self.client.force_authenticate(user=self.owner)
+
+        identity_response = self.client.get(
+            self.identity_url,
+            {"page": 1, "page_size": 500},
+        )
+        project_ai_response = self.client.get(
+            self.project_ai_url,
+            {"page": 1, "page_size": 500},
+        )
+
+        self.assertEqual(identity_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(project_ai_response.status_code, status.HTTP_200_OK)
+
+        self.assertEqual(identity_response.data["count"], 101)
+        self.assertEqual(project_ai_response.data["count"], 101)
+
+        self.assertEqual(len(identity_response.data["results"]), 100)
+        self.assertEqual(len(project_ai_response.data["results"]), 100)
+
+        self.assertIsNotNone(identity_response.data["next"])
+        self.assertIsNotNone(project_ai_response.data["next"])
+
     def test_project_manager_can_add_ai_member(self):
         identity = self.create_identity()
 
@@ -1598,6 +1730,33 @@ class AIIdentityAPITests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(
+            ProjectAIMembership.objects.filter(pk=membership.pk).exists()
+        )
+        self.assertTrue(
+            AIIdentity.objects.filter(pk=identity["id"]).exists()
+        )
+
+    def test_regular_project_member_cannot_remove_ai_membership(self):
+        identity = self.create_identity()
+        membership = ProjectAIMembership.objects.create(
+            project=self.project,
+            ai_identity_id=identity["id"],
+        )
+
+        remove_url = reverse(
+            "workspaces_api_v1:projects_api_v1:project-ai-member-remove",
+            kwargs={
+                "slug": self.workspace.slug,
+                "project_id": self.project.pk,
+                "membership_id": membership.pk,
+            },
+        )
+
+        self.client.force_authenticate(user=self.member)
+        response = self.client.delete(remove_url)
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(
             ProjectAIMembership.objects.filter(pk=membership.pk).exists()
         )
         self.assertTrue(
