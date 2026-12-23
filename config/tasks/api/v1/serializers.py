@@ -4,7 +4,7 @@ from rest_framework import serializers
 from drf_spectacular.utils import extend_schema_field
 
 from projects.models import ProjectMembership
-from tasks.models import Task
+from tasks.models import BoardList, Task
 
 
 User = get_user_model()
@@ -38,6 +38,27 @@ class ProjectAssigneeField(serializers.PrimaryKeyRelatedField):
         return User.objects.filter(
             pk__in=eligible_user_ids,
         )
+
+
+class BoardListSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BoardList
+        fields = ("id", "name", "status", "position", "is_default")
+        read_only_fields = fields
+
+
+class BoardListRenameSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=100)
+
+
+class BoardListCreateSerializer(BoardListRenameSerializer):
+    status = serializers.ChoiceField(choices=Task.Status.choices, required=False)
+
+
+class BoardListMoveSerializer(serializers.Serializer):
+    before_list = serializers.UUIDField(
+        allow_null=True, help_text="Move before this project list, or use null to move to the end.",
+    )
 
 
 class TaskSerializer(serializers.ModelSerializer):
@@ -75,6 +96,7 @@ class TaskSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "project",
+            "board_list",
             "title",
             "description",
             "status",
@@ -96,6 +118,8 @@ class TaskSerializer(serializers.ModelSerializer):
 
 
 class TaskCreateSerializer(serializers.Serializer):
+    board_list = serializers.UUIDField(required=False)
+
     title = serializers.CharField(
         max_length=200,
         trim_whitespace=True,
@@ -112,7 +136,6 @@ class TaskCreateSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
         choices=Task.Status.choices,
         required=False,
-        default=Task.Status.TODO,
     )
 
     priority = serializers.ChoiceField(
@@ -133,6 +156,8 @@ class TaskCreateSerializer(serializers.Serializer):
 
 
 class TaskUpdateSerializer(serializers.Serializer):
+    board_list = serializers.UUIDField(required=False)
+
     title = serializers.CharField(
         max_length=200,
         required=False,
@@ -177,9 +202,10 @@ class TaskUpdateSerializer(serializers.Serializer):
 
 
 class TaskMoveSerializer(serializers.Serializer):
+    board_list = serializers.UUIDField(required=False)
     status = serializers.ChoiceField(
         choices=Task.Status.choices,
-        required=True,
+        required=False,
     )
 
     position = serializers.IntegerField(
@@ -190,7 +216,7 @@ class TaskMoveSerializer(serializers.Serializer):
 
     before_task = serializers.UUIDField(
         required=False,
-        help_text="Destination task in the requested status column; resolved under the project lock.",
+        help_text="Destination task in the requested list, resolved under the project lock.",
     )
     placement = serializers.ChoiceField(
         choices=("first", "last"),
@@ -199,6 +225,8 @@ class TaskMoveSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
+        if "status" not in attrs and "board_list" not in attrs:
+            raise serializers.ValidationError({"status": "Provide a destination list or status."})
         if sum(key in attrs for key in ("position", "before_task", "placement")) != 1:
             raise serializers.ValidationError(
                 "Provide exactly one of position, before_task, or placement."

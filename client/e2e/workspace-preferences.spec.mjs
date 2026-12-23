@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 const workspace = "/dashboard/workspaces/chatunread";
 const workspaceViews = [
-  ["dashboard", "Dashboard", "داشبورد"],
+  ["dashboard", "Hello", "سلام"],
   ["projects", "Projects", "پروژه‌ها"],
   ["calendar", "Calendar", "تقویم"],
   ["chats", "Chats", "گفت‌وگوها"],
@@ -12,7 +12,7 @@ const workspaceViews = [
   ["settings", "Settings", "تنظیمات"],
 ];
 const projectViews = [
-  ["tasks", "New task", "کار جدید"],
+  ["tasks", "Add list", "افزودن فهرست"],
   ["calendar", "Calendar", "تقویم"],
   ["chat", "Chats", "گفت‌وگوها"],
   ["reports", "Reports", "گزارش‌ها"],
@@ -46,7 +46,7 @@ for (const locale of ["en", "fa"]) {
           const installed = document.querySelector('link[href="/fonts/iransansx/faces.css"]');
           const expected = installed ? [100, 200, 300, 400, 500, 600, 700, 800, 900, 950, 1000] : [400];
           return Promise.all(expected.map(async (weight) => {
-            const faces = await document.fonts.load(`${weight} 16px "IranSansX"`, "تیم‌برد");
+            const faces = await document.fonts.load(`${weight} 16px "IranSansX"`, "تیم بورد");
             return faces.some((face) => face.status === "loaded" && Number(face.weight) === weight);
           }));
         });
@@ -72,8 +72,8 @@ for (const locale of ["en", "fa"]) {
             expect(response.headers()["x-robots-tag"]).toContain("noindex");
             await expect(root).toHaveAttribute("lang", locale);
             await expect(root).toHaveAttribute("data-theme", theme);
-            const role = route === "tasks" ? "button" : "heading";
-            const target = page.getByRole(role, { name: label(english, persian), exact: true }).filter({ visible: true }).first();
+            const role = route === "tasks" ? "button" : ["chat", "chats"].includes(route) ? "region" : "heading";
+            const target = page.getByRole(role, { name: label(english, persian), exact: route !== "dashboard" }).filter({ visible: true }).first();
             await expect(target).toBeVisible();
             if (route === "dashboard") {
               await expect(page.getByText(label("My tasks today", "کارهای امروز من"), { exact: true })).toBeVisible();
@@ -85,6 +85,20 @@ for (const locale of ["en", "fa"]) {
             await page.setViewportSize({ width: 390, height: 844 });
             await expect(target).toBeVisible();
             await expectReflow(page);
+            if (route === "projects") {
+              const arrows = page.locator('article span[style*="arrow-right.svg"]');
+              await expect(arrows.first()).toBeVisible();
+              for (const arrow of await arrows.all()) {
+                await expect(arrow).toHaveCSS("transform", isPersian ? "matrix(-1, 0, 0, 1, 0, 0)" : "none");
+              }
+            }
+            if (route === "chat") {
+              const send = page.getByRole("button", { name: label("Send message", "ارسال پیام"), exact: true });
+              await expect(send).toBeVisible();
+              const bar = await page.getByRole("navigation", { name: label("Dashboard", "داشبورد"), exact: true }).boundingBox();
+              const button = await send.boundingBox();
+              expect(button.y + button.height).toBeLessThanOrEqual(bar.y);
+            }
             if (route === "dashboard" && isPersian && theme === "dark") {
               await page.screenshot({ path: info.outputPath("workspace-mobile.png") });
             }
