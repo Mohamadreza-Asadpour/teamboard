@@ -1,15 +1,15 @@
-
 "use client";
 
 import { useLocale } from "@/lib/preferences";
 import { localizeAccountMessage } from "@/lib/account-message";
-import { getAiConsentReturn } from "@/lib/ai-consent";
-import { FormEvent, useEffect, useState } from "react";
+import { resolveLoginReturn } from "@/lib/login-return";
+import { articleAuthUrl, getArticleReturn } from "@/lib/blog-return";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import AuthShell from "@/components/auth/AuthShell";
-import GoogleSignIn, { readGoogleAiReturn } from "@/components/auth/GoogleSignIn";
+import GoogleSignIn from "@/components/auth/GoogleSignIn";
 import PasswordField from "@/components/auth/PasswordField";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
@@ -17,14 +17,13 @@ import { WebsiteIcon } from "@/components/website/website-icons";
 import { ApiError, getCurrentUser, login } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
-  clearInvitationReturn,
   getInvitationAuthUrl,
   getSafeInvitationReturn,
   readInvitationReturn,
   saveInvitationReturn,
 } from "@/lib/invitation-return";
 
-import styles from "./login.module.css";
+import styles from "@/components/auth/auth-form.module.css";
 
 export default function LoginPage() {
   const { locale, t } = useLocale();
@@ -35,17 +34,16 @@ export default function LoginPage() {
 
   const { setTokens, isLoading, isAuthenticated } = useAuth();
   const router = useRouter();
+  const navigating = useRef(false);
 
   useEffect(() => {
-    if (!isLoading && isAuthenticated) {
-      const ai = getAiConsentReturn(window.location.hash) ?? readGoogleAiReturn();
-      if (ai) {
-        window.location.replace(ai);
-        return;
-      }
-      const next = getSafeInvitationReturn(new URLSearchParams(window.location.search).get("next")) ?? readInvitationReturn();
-      router.replace(next ?? "/dashboard");
-    }
+    if (isLoading || !isAuthenticated || navigating.current) return;
+    // Google returns are single-use, even when React replays the effect.
+    navigating.current = true;
+    const destination = resolveLoginReturn(window.location);
+    // The AI pages read the hash on load, so use a full navigation like before.
+    if (destination.startsWith("/ai/")) window.location.replace(destination);
+    else router.replace(destination);
   }, [isLoading, isAuthenticated, router]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -57,29 +55,12 @@ export default function LoginPage() {
       const data = await login(email.trim(), password);
       const user = await getCurrentUser(data.access);
 
-      const ai = getAiConsentReturn(window.location.hash);
-      if (ai) {
-        window.location.replace(ai);
-        return;
-      }
       setTokens(data.access, user);
-      const params = new URLSearchParams(window.location.search);
-      const returnPath =
-        getSafeInvitationReturn(params.get("next")) ??
-        readInvitationReturn();
-
-      if (returnPath) {
-        saveInvitationReturn(returnPath);
-      } else {
-        clearInvitationReturn();
-      }
-
-      router.replace(returnPath ?? "/dashboard");
     } catch (err) {
       setError(
         err instanceof ApiError || err instanceof Error
           ? err.message
-          : t("Unable to sign in. Please try again.", "ورود انجام نشد. دوباره تلاش کنید."),
+          : t("Please try signing in again", "ورود به حساب انجام نشد، دوباره تلاش کنید"),
       );
     } finally {
       setLoading(false);
@@ -88,6 +69,8 @@ export default function LoginPage() {
 
   function getRegisterPath() {
     const params = new URLSearchParams(window.location.search);
+    const article = getArticleReturn(params.get("next"));
+    if (article) return articleAuthUrl("/register", article);
     const returnPath =
       getSafeInvitationReturn(params.get("next")) ??
       readInvitationReturn();
@@ -105,14 +88,14 @@ export default function LoginPage() {
     <AuthShell>
       <div className={styles.header}>
         <h1>{t("Welcome back", "خوش برگشتید")}</h1>
-        <p>{t("Sign in to your TeamBoard account.", "وارد حساب تیم‌بورد خود شوید.")}</p>
+        <p>{t("Sign in to your TeamBoard account", "وارد حساب تیم بورد خود شوید")}</p>
       </div>
 
       <form className={styles.form} onSubmit={handleSubmit}>
         {error && (
           <div className={styles.errorBanner} role="alert">
             <span aria-hidden="true">!</span>
-            <p>{localizeAccountMessage(locale, error, "ورود انجام نشد. دوباره تلاش کنید.")}</p>
+            <p>{localizeAccountMessage(locale, error, "ورود به حساب انجام نشد، دوباره تلاش کنید")}</p>
           </div>
         )}
 
@@ -156,7 +139,7 @@ export default function LoginPage() {
           <strong id="verify-link-title">{t("Verify your email", "تأیید ایمیل")}</strong>
           <span id="verify-link-detail" className={styles.verifyDetail}>{t("Request a five-digit verification code", "دریافت کد پنج‌رقمی تأیید ایمیل")}</span>
         </span>
-        <WebsiteIcon name="arrow" className={styles.verifyArrow} width="18" height="18" />
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" className={styles.verifyArrow} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m6 4 4 4-4 4" /></svg>
       </Link>
 
       <p className={styles.footer}>

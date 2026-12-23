@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Case, F, Q, When
+from django.db.models import Case, F, FilteredRelation, Q, When
 from django.utils import timezone
 
 from background.email_templates import enqueue_branded_email
@@ -26,7 +26,7 @@ def create_contact_message(*, name, email, subject, message):
         enqueue_branded_email(
             "New TeamBoard contact message", settings.DEFAULT_FROM_EMAIL, [settings.CONTACT_NOTIFY_EMAIL],
             en=("New contact message", "A visitor sent a message through the TeamBoard contact form. Open Django Admin to review it and reply."),
-            fa=("پیام تماس جدید", "پیام تازه‌ای از فرم تماس تیم‌برد دریافت شده است. برای خواندن و پاسخ‌دادن، مدیریت تیم‌برد را باز کنید."),
+            fa=("پیام تماس جدید", "پیام تازه‌ای از فرم تماس تیم بورد دریافت شده است. برای خواندن و پاسخ‌دادن، مدیریت تیم بورد را باز کنید."),
             action_url=url, guard={"kind": "contact_notice", "id": str(submission.pk)},
         )
     return submission
@@ -38,7 +38,7 @@ def queue_contact_reply(*, message, reply_id, body):
     if created:
         enqueue_branded_email(
             "Re: Your TeamBoard support message", settings.CONTACT_SUPPORT_FROM_EMAIL, [message.email],
-            en=("Reply from TeamBoard support", ""), fa=("پاسخ پشتیبانی تیم‌برد", ""),
+            en=("Reply from TeamBoard support", ""), fa=("پاسخ پشتیبانی تیم بورد", ""),
             reply_body=body, guard={"kind": "contact_reply", "id": str(reply.pk)},
         )
     return created
@@ -65,7 +65,9 @@ def get_public_blog_translations():
 
 
 def get_public_blog_projection(*, persian, detail=False):
-    posts = get_public_blog_translations()
+    posts = get_public_blog_translations().annotate(
+        cover=FilteredRelation("images", condition=Q(images__is_cover=True)),
+    )
     if persian and not detail:
         posts = posts.filter(translation_available=True)
 
@@ -80,9 +82,15 @@ def get_public_blog_projection(*, persian, detail=False):
     projection = {
         "public_title": localized("title"),
         "public_excerpt": localized("excerpt"),
+        "cover_id": F("cover__id"),
+        "cover_width": F("cover__width"),
+        "cover_height": F("cover__height"),
+        "public_cover_alt": localized("cover_alt"),
     }
     if detail:
         projection["public_content"] = localized("content")
+        projection["public_seo_title"] = localized("seo_title")
+        projection["public_seo_description"] = localized("seo_description")
     return posts.values(
         "id", "slug", "published_at", "updated_at", "translation_available", **projection,
     )

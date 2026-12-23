@@ -16,21 +16,26 @@ import {
   type ProjectMember,
   type Task,
   type TaskQuery,
-  type TaskStatus,
+  type BoardList,
+  getBoardLists,
+  moveBoardList,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import Avatar from "@/components/ui/Avatar";
 import { useWorkspace } from "../../../workspace-context";
 import { useProjectContext } from "../project-context";
 import { projectPermissions } from "../../project-utils";
+import ListGrip from "./list-grip";
+import BoardListDialog from "./board-list-dialog";
 import AssigneePicker from "./assignee-picker";
 import TaskActions from "./task-actions";
 import TaskDialog from "./task-dialog";
 import TaskForm from "./task-form";
 import TaskFiltersDialog, { orderingLabels } from "./task-filters";
 import TaskIcon from "./task-icons";
-import ProjectSummary from "../project-summary";
 import {
+  boardListName,
+  listMoveTarget,
   emptyTaskFilters,
   hasTaskFilters,
   overdueDays,
@@ -56,14 +61,14 @@ const TaskDrawer = dynamic(() => import("./task-drawer"), {
 });
 
 type Column = PaginatedTasks & { page: number };
-type Move = { task: Task; status: TaskStatus; first: boolean };
+type Move = { task: Task; listId: string; first: boolean };
 
 export default function TasksPage() {
   const { ui, formatDate, formatNumber } = useWorkspaceLocale();
   const taskDate = (date: string, withYear = false) => formatDate(date, {
     month: "short", day: "2-digit", year: withYear ? "numeric" : undefined,
   });
-  const { project } = useProjectContext();
+  const { project, setTeam } = useProjectContext();
   const workspace = useWorkspace();
   const { accessToken } = useAuth();
   const router = useRouter();
@@ -93,7 +98,11 @@ export default function TasksPage() {
     currentCollection.current = collectionKey;
   }, [collectionKey]);
   const [list, setList] = useState<PaginatedTasks | null>(null);
-  const [columns, setColumns] = useState<Partial<Record<TaskStatus, Column>>>(
+  const [lists, setLists] = useState<BoardList[]>([]);
+  const [placing, setPlacing] = useState<{ id: string; target: string } | null>(null);
+  const [insertion, setInsertion] = useState<{ id: string; side: "before" | "after" } | null>(null);
+  const [listEditor, setListEditor] = useState<BoardList | "new" | null>(null);
+  const [columns, setColumns] = useState<Partial<Record<string, Column>>>(
     {},
   );
   const [loading, setLoading] = useState(true);
@@ -104,7 +113,7 @@ export default function TasksPage() {
   const [membersError, setMembersError] = useState("");
   const [memberReload, setMemberReload] = useState(0);
   const [filtering, setFiltering] = useState(false);
-  const [creating, setCreating] = useState<TaskStatus | null>(null);
+  const [creating, setCreating] = useState<BoardList | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<Task | null>(null);
   const [blocked, setBlocked] = useState(false);
@@ -114,11 +123,11 @@ export default function TasksPage() {
   const draggedSincePointerDown = useRef(false);
   const [dragged, setDragged] = useState<Task | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const [loadingColumn, setLoadingColumn] = useState<TaskStatus | null>(null);
+  const [loadingColumn, setLoadingColumn] = useState<string | null>(null);
   const [columnErrors, setColumnErrors] = useState<
-    Partial<Record<TaskStatus, string>>
+    Partial<Record<string, string>>
   >({});
-  const [activeStatus, setActiveStatus] = useState<TaskStatus>("todo");
+  const [activeList, setActiveList] = useState("");
   const [missingId, setMissingId] = useState<string | null>(null);
   const [notice, setNotice] = useTransientMessage<string>("");
   const updateCommentCount = useCallback((id: string, count: number) => {
@@ -126,9 +135,9 @@ export default function TasksPage() {
     setList((current) => current && { ...current, results: current.results.map(update) });
     setColumns((current) => {
       const updated = { ...current };
-      for (const status of Object.keys(current) as TaskStatus[]) {
-        const column = current[status];
-        if (column) updated[status] = { ...column, results: column.results.map(update) };
+      for (const id of Object.keys(current)) {
+        const column = current[id];
+        if (column) updated[id] = { ...column, results: column.results.map(update) };
       }
       return updated;
     });
@@ -138,16 +147,67 @@ export default function TasksPage() {
     return (
       <span className={styles.commentCount} aria-label={ui("{0} comments", task.comment_count)}>
         <TaskIcon name="comment" />
-        {task.comment_count}
+        {formatNumber(task.comment_count)}
       </span>
     );
   }
-  const statuses = filters.statuses.length
-    ? filters.statuses
-    : taskStatuses.map((status) => status.value);
-  const mobileStatus = statuses.includes(activeStatus)
-    ? activeStatus
-    : statuses[0];
+  const visibleLists = filters.statuses.length
+    ? lists.filter((list) => filters.statuses.includes(list.status))
+    : lists;
+  const mobileList = visibleLists.find((list) => list.id === activeList) ?? visibleLists[0];
+  const initialList = visibleLists.find((list) => list.status === "todo") ?? visibleLists[0] ?? lists[0];
+  function listName(id: string) {
+    const list = lists.find((item) => item.id === id);
+    return list ? boardListName(list, ui) : "";
+  }
+  async function reorderList(id: string, target: string) {
+    const before = listMoveTarget(lists, id, target);
+    if (!accessToken || !canDelete || mutationBusy || before === undefined) return;
+    setPlacing(null);
+    setMutationBusy(true);
+    setActionError("");
+    setNotice("");
+    try {
+      const ordered = await moveBoardList(accessToken, workspace.slug, project.id, id, before);
+      if (currentCollection.current !== collectionKey) {
+        setReload((value) => value + 1);
+        return;
+      }
+      setLists(ordered);
+      setActiveList(id);
+      setNotice(ui("List order saved"));
+      const previousIds = new Set(lists.map((item) => item.id));
+      if (ordered.length !== previousIds.size || ordered.some((item) => !previousIds.has(item.id))) {
+        setReload((value) => value + 1);
+      }
+    } catch {
+      if (currentCollection.current === collectionKey) {
+        setActionError("Could not save the list order. Try again");
+        setReload((value) => value + 1);
+      }
+    } finally {
+      setMutationBusy(false);
+    }
+  }
+
+  function listGrip(id: string, index: number) {
+    if (!canDelete || visibleLists.length < 2) return null;
+    return (
+      <ListGrip
+        name={listName(id)}
+        busy={mutationBusy || !!dragged}
+        onChoose={() => setPlacing({ id, target: id })}
+        onMove={(target) => void reorderList(id, target)}
+        onPreview={(target) => {
+          const to = visibleLists.findIndex((item) => item.id === target);
+          if (!target || to === index || to < 0) return setInsertion(null);
+          const side = to < index ? "before" : "after";
+          setInsertion((last) => last?.id === target && last.side === side ? last : { id: target, side });
+        }}
+      />
+    );
+  }
+
   function navigate(next: URLSearchParams, push = false) {
     const url = `${pathname}${next.size ? `?${next}` : ""}`;
     if (push) router.push(url, { scroll: false });
@@ -192,6 +252,9 @@ export default function TasksPage() {
       setColumnErrors({});
       const query = JSON.parse(queryKey) as TaskQuery;
       try {
+        const boardLists = await getBoardLists(accessToken!, workspace.slug, project.id);
+        if (cancelled) return;
+        setLists(boardLists);
         if (view === "list") {
           const data = await getTasks(
             accessToken!,
@@ -201,33 +264,20 @@ export default function TasksPage() {
           );
           if (!cancelled) setList(data);
         } else {
-          const requested = query.status?.length
-            ? query.status
-            : taskStatuses.map((status) => status.value);
-          const results = await Promise.all(
-            requested.map(
-              async (status) =>
-                [
-                  status,
-                  {
-                    ...(await getTasks(
-                      accessToken!,
-                      workspace.slug,
-                      project.id,
-                      {
-                        ...query,
-                        status: [status],
-                        ordering: "position",
-                        page: 1,
-                        page_size: 4,
-                      },
-                    )),
-                    page: 1,
-                  },
-                ] as const,
-            ),
+          const requested = boardLists.filter(({ status }) =>
+            !query.status?.length || query.status.includes(status),
           );
-          if (!cancelled) setColumns(Object.fromEntries(results));
+          const results: Record<string, Column> = {};
+          // Limit concurrent requests even when a board has many custom lists.
+          for (let i = 0; i < requested.length && !cancelled; i += 4) {
+            await Promise.all(requested.slice(i, i + 4).map(async ({ id }) => {
+              const tasks = await getTasks(accessToken!, workspace.slug, project.id, {
+                ...query, board_list: id, ordering: "position", page: 1, page_size: 4,
+              });
+              results[id] = { ...tasks, page: 1 };
+            }));
+          }
+          if (!cancelled) setColumns(results);
         }
       } catch (err) {
         if (!cancelled) {
@@ -281,6 +331,7 @@ export default function TasksPage() {
             page,
           );
           if (cancelled) return;
+          if (page === 1) setTeam(data);
           all.push(...data.results);
           if (!data.next) break;
         }
@@ -300,23 +351,23 @@ export default function TasksPage() {
     return () => {
       cancelled = true;
     };
-  }, [accessToken, workspace.slug, project.id, memberReload]);
+  }, [accessToken, workspace.slug, project.id, memberReload, setTeam]);
   const memberProps = {
     members,
     membersLoading,
     membersError,
     onRetryMembers: () => setMemberReload((value) => value + 1),
   };
-  async function showMore(status: TaskStatus) {
-    const current = columns[status];
+  async function showMore(listId: string) {
+    const current = columns[listId];
     if (!accessToken || !current?.next || loadingColumn) return;
     const requestCollection = collectionKey;
-    setLoadingColumn(status);
-    setColumnErrors((previous) => ({ ...previous, [status]: "" }));
+    setLoadingColumn(listId);
+    setColumnErrors((previous) => ({ ...previous, [listId]: "" }));
     try {
       const data = await getTasks(accessToken, workspace.slug, project.id, {
         ...taskFilterQuery(filters),
-        status: [status],
+        board_list: listId,
         ordering: "position",
         page: current.page + 1,
         page_size: 4,
@@ -324,7 +375,7 @@ export default function TasksPage() {
       if (currentCollection.current !== requestCollection) return;
       setColumns((previous) => ({
         ...previous,
-        [status]: {
+        [listId]: {
           ...data,
           page: current.page + 1,
           results: [
@@ -341,7 +392,7 @@ export default function TasksPage() {
       if (currentCollection.current === requestCollection) {
         setColumnErrors((previous) => ({
           ...previous,
-          [status]: err instanceof Error ? err.message : "Unable to load more tasks.",
+          [listId]: err instanceof Error ? err.message : "Unable to load more tasks.",
         }));
       }
     } finally {
@@ -386,7 +437,7 @@ export default function TasksPage() {
   }
   async function performMove(
     task: Task,
-    status: TaskStatus,
+    listId: string,
     before: Task | null = null,
     first = false,
   ) {
@@ -401,13 +452,14 @@ export default function TasksPage() {
         workspace.slug,
         project.id,
         task.id,
-        status,
+        { board_list: listId },
         before?.id ?? null,
         first,
       );
       setMoving(null);
+      setActiveList(listId);
       setNotice(
-        ui("Moved {0} to {1}.", task.title, ui(taskStatuses.find((item) => item.value === status)?.label ?? "")),
+        ui("Moved {0} to {1}.", task.title, listName(listId)),
       );
     } catch (err) {
       const fields = err instanceof ApiError ? err.errors : null;
@@ -425,19 +477,18 @@ export default function TasksPage() {
   }
   function drop(
     event: DragEvent,
-    status: TaskStatus,
+    listId: string,
     before: Task | null = null,
   ) {
     event.preventDefault();
     event.stopPropagation();
     if (dragged && !mutationBusy && before?.id !== dragged.id)
-      void performMove(dragged, status, before);
+      void performMove(dragged, listId, before);
     setDragged(null);
     setDropTarget(null);
   }
   const priority = (task: Task) => (
     <span className={`${styles.priority} ${styles[task.priority]}`}>
-      <span className={styles.dot} />
       {ui(task.priority.charAt(0).toUpperCase() + task.priority.slice(1))}
     </span>
   );
@@ -484,7 +535,7 @@ export default function TasksPage() {
       disabled={mutationBusy || loading}
       onOpen={() => openTask(task.id)}
       onMove={() => {
-        setMoving({ task, status: task.status, first: false });
+        setMoving({ task, listId: task.board_list, first: false });
         setActionError("");
       }}
       onDelete={() => requestDelete(task)}
@@ -568,7 +619,7 @@ export default function TasksPage() {
             ? openTask(null)
             : filtered
               ? applyFilters(emptyTaskFilters)
-              : setCreating("todo")
+              : setCreating(initialList)
         }
       >
         {missing ? ui("Back to tasks") : filtered ? ui("Clear filters") : ui("New task")}
@@ -583,7 +634,7 @@ export default function TasksPage() {
           {ui(notice)}
         </p>
       )}
-      {(loading || error || total > 0 || filtered) && (
+      {lists.length > 0 && (
         <div className={styles.toolbar}>
           <div className={styles.toolbarFilters}>
             <label className={styles.search}>
@@ -636,7 +687,7 @@ export default function TasksPage() {
               aria-label={ui("All task filters")}
               onClick={() => setFiltering(true)}
             >
-              <TaskIcon name="filter" />
+              <TaskIcon name="filter" />{ui("Filters")}
             </button>
           </div>
           <button
@@ -644,7 +695,7 @@ export default function TasksPage() {
             aria-label={ui("Task filters and view")}
             onClick={() => setFiltering(true)}
           >
-            <TaskIcon name="filter" />
+            <TaskIcon name="filter" />{ui("Filters")}
           </button>
           <div className={styles.viewActions}>
             <div className={styles.toggle} aria-label={ui("Task view")}>
@@ -662,8 +713,9 @@ export default function TasksPage() {
             </div>
             <button
               className={styles.primaryButton}
-              onClick={() => setCreating("todo")}
-            >{ui("New task")}</button>
+              disabled={loading}
+              onClick={() => setCreating(initialList)}
+            ><span aria-hidden="true">+</span>{ui("New task")}</button>
           </div>
         </div>
       )}
@@ -716,56 +768,90 @@ export default function TasksPage() {
       )}
       {loading ? (
         <div className={styles.status} role="status">{ui("Loading tasks…")}</div>
-      ) : error ? null : !total ? (
+      ) : error ? null : !lists.length ? (
+        <section className={styles.empty}>
+          <span className={styles.emptyIcon}><TaskIcon name="board" /></span>
+          <h2>{canDelete ? ui("Create your first list") : ui("No lists yet")}</h2>
+          <p className={styles.muted}>
+            {canDelete
+              ? ui("Choose a suggested name or enter your own to start adding tasks")
+              : ui("A project manager can create the first list")}
+          </p>
+          {canDelete && (
+            <button className={styles.primaryButton} onClick={() => setListEditor("new")}>
+              {ui("Add list")}
+            </button>
+          )}
+        </section>
+      ) : !total && (filtered || view === "list") ? (
         empty()
       ) : view === "board" ? (
         <>
+          {canDelete && (
+            <div className={styles.listControls}>
+              {mobileList && (
+                <button className={styles.mobileEditList} onClick={() => setListEditor(mobileList)}>
+                  {ui("Edit list")}
+                </button>
+              )}
+              <button className={styles.secondaryButton} onClick={() => setListEditor("new")}>
+                <span aria-hidden="true">+</span>{ui("Add list")}
+              </button>
+            </div>
+          )}
           <div
             className={styles.mobileStatusTabs}
-            aria-label={ui("Task status columns")}
+            aria-label={ui("Board lists")}
           >
-            {statuses.map((status) => (
-              <button
-                key={status}
-                className={
-                  mobileStatus === status ? styles.selectedPill : styles.pill
-                }
-                aria-pressed={mobileStatus === status}
-                onClick={() => setActiveStatus(status)}
-              >
-                {ui(taskStatuses.find((item) => item.value === status)?.label ?? "")} ·{" "}
-                {formatNumber(columns[status]?.count || 0)}
-              </button>
+            {visibleLists.map(({ id }, index) => (
+              <div key={id} className={styles.mobileSlot} data-board-list={id}
+                data-insert={insertion?.id === id ? insertion.side : undefined}>
+                {listGrip(id, index)}
+                <button
+                  className={mobileList?.id === id ? styles.selectedPill : styles.pill}
+                  aria-pressed={mobileList?.id === id}
+                  onClick={() => setActiveList(id)}
+                >
+                  {listName(id)} ·{" "}
+                  {formatNumber(columns[id]?.count || 0)}
+                </button>
+              </div>
             ))}
           </div>
           <div className={styles.board} aria-busy={mutationBusy}>
-            {statuses.map((status) => (
+            {visibleLists.map((item, index) => (
               <section
-                key={status}
-                className={`${styles.column} ${mobileStatus !== status ? styles.hiddenColumn : ""} ${dropTarget === status ? styles.dropColumn : ""}`}
-                aria-label={ui("{0} column", ui(taskStatuses.find((item) => item.value === status)?.label ?? ""))}
+                key={item.id}
+                data-board-list={item.id}
+                data-insert={insertion?.id === item.id ? insertion.side : undefined}
+                className={`${styles.column} ${mobileList?.id !== item.id ? styles.hiddenColumn : ""} ${dropTarget === item.id ? styles.dropColumn : ""}`}
+                aria-label={ui("{0} column", boardListName(item, ui))}
                 onDragOver={(event) => {
                   if (dragged && !mutationBusy) {
                     event.preventDefault();
-                    setDropTarget(status);
+                    setDropTarget(item.id);
                   }
                 }}
-                onDrop={(event) => drop(event, status)}
+                onDrop={(event) => drop(event, item.id)}
               >
                 <header className={styles.columnHeader}>
-                  <span className={`${styles.dot} ${styles[status]}`} />
-                  <span>
-                    {ui(taskStatuses.find((item) => item.value === status)?.label ?? "")}
-                  </span>
-                  <small>{formatNumber(columns[status]?.count || 0)}</small>
+                  {listGrip(item.id, index)}
+                  <span className={`${styles.dot} ${styles[item.status]}`} />
+                  {canDelete ? (
+                    <button className={styles.listName} onClick={() => setListEditor(item)}
+                      aria-label={ui("Edit list {0}", boardListName(item, ui))}>
+                      {boardListName(item, ui)}
+                    </button>
+                  ) : <span className={styles.listName}>{boardListName(item, ui)}</span>}
+                  <small>{formatNumber(columns[item.id]?.count || 0)}</small>
                   <button
-                    aria-label={ui("New task in {0}", ui(taskStatuses.find((item) => item.value === status)?.label ?? ""))}
-                    onClick={() => setCreating(status)}
+                    aria-label={ui("New task in {0}", boardListName(item, ui))}
+                    onClick={() => setCreating(item)}
                   >
                     +
                   </button>
                 </header>
-                {columns[status]?.results.map((task) => (
+                {columns[item.id]?.results.map((task) => (
                   <article
                     key={task.id}
                     data-task-id={task.id}
@@ -795,18 +881,18 @@ export default function TasksPage() {
                         setDropTarget(task.id);
                       }
                     }}
-                    onDrop={(event) => drop(event, status, task)}
+                    onDrop={(event) => drop(event, item.id, task)}
                   >
                     <div className={styles.cardTitle}>
-                      <button
+                      {priority(task)}
+                      {actions(task)}
+                    </div>
+                    <button
                         className={styles.titleButton}
                         onClick={() => openTask(task.id)}
                       >
                         <span className={task.status === "done" ? styles.completedTitle : undefined}>{task.title}</span>
-                      </button>
-                      {actions(task)}
-                    </div>
-                    {priority(task)}
+                    </button>
                     <div className={styles.cardFooter}>
                       {due(task)}
                       {commentCount(task)}
@@ -814,30 +900,30 @@ export default function TasksPage() {
                     </div>
                   </article>
                 ))}
-                {!columns[status]?.count && (
+                {!columns[item.id]?.count && (
                   <p className={styles.columnEmpty}>{ui("No tasks in this column.")}</p>
                 )}
-                {columnErrors[status] && (
+                {columnErrors[item.id] && (
                   <p className={styles.alert} role="alert">
-                    {ui(columnErrors[status] ?? "")}
+                    {ui(columnErrors[item.id] ?? "")}
                   </p>
                 )}
-                {columns[status]?.next && (
+                {columns[item.id]?.next && (
                   <button
                     className={styles.showMore}
                     aria-label={
-                      columnErrors[status]
-                        ? ui("Retry loading more {0} tasks", ui(taskStatuses.find((item) => item.value === status)?.label ?? ""))
+                      columnErrors[item.id]
+                        ? ui("Retry loading more {0} tasks", boardListName(item, ui))
                         : undefined
                     }
                     disabled={Boolean(loadingColumn) || mutationBusy}
-                    onClick={() => void showMore(status)}
+                    onClick={() => void showMore(item.id)}
                   >
-                    {loadingColumn === status
+                    {loadingColumn === item.id
                       ? ui("Loading…")
-                      : columnErrors[status]
+                      : columnErrors[item.id]
                         ? ui("Retry")
-                        : ui("Show {0} more", (columns[status]?.count || 0) - (columns[status]?.results.length || 0))}
+                        : ui("Show {0} more", (columns[item.id]?.count || 0) - (columns[item.id]?.results.length || 0))}
                   </button>
                 )}
               </section>
@@ -947,11 +1033,11 @@ export default function TasksPage() {
             </div>
             <div className={styles.pagination}>
               <span>
-                {ui("Showing")} {list.results.length ? (page - 1) * 20 + 1 : 0}–
-                {list.results.length
+                {ui("Showing")} {formatNumber(list.results.length ? (page - 1) * 20 + 1 : 0)}–
+                {formatNumber(list.results.length
                   ? (page - 1) * 20 + list.results.length
-                  : 0}{" "}
-                {ui("of")} {list.count}
+                  : 0)}{" "}
+                {ui("of")} {formatNumber(list.count)}
               </span>
               <div className={styles.actions}>
                 <button
@@ -969,18 +1055,13 @@ export default function TasksPage() {
           </div>
         )
       )}
-      <ProjectSummary
-        description={project.description}
-        membersHref={`/dashboard/workspaces/${encodeURIComponent(workspace.slug)}/projects/${encodeURIComponent(project.id)}/members`}
-        {...memberProps}
-      />
-      {(total > 0 || filtered) && (
+      {lists.length > 0 && !loading && (total > 0 || filtered || view === "board") && (
         <button
           className={styles.mobileNew}
           aria-label={ui("New task")}
-          onClick={() => setCreating(view === "board" ? mobileStatus : "todo")}
+          onClick={() => setCreating(view === "board" && mobileList ? mobileList : initialList)}
         >
-          +
+          <span aria-hidden="true">+</span>{ui("New task")}
         </button>
       )}
       {filtering && (
@@ -995,6 +1076,47 @@ export default function TasksPage() {
           }}
         />
       )}
+      {placing && canDelete && (
+        <TaskDialog title={ui("Reorder list")} description={listName(placing.id)} onClose={() => setPlacing(null)}>
+          <form className={styles.form} onSubmit={(event) => {
+            event.preventDefault();
+            void reorderList(placing.id, placing.target);
+          }}>
+            <div className={styles.field}>
+              <label htmlFor="list-position">{ui("List position")}</label>
+              <select id="list-position" value={placing.target}
+                onChange={(event) => setPlacing({ ...placing, target: event.target.value })}>
+                {visibleLists.map(({ id }, index) => (
+                  <option value={id} key={id}>{formatNumber(index + 1)} · {listName(id)}</option>
+                ))}
+              </select>
+            </div>
+            <div className={styles.actions}>
+              <button type="button" className={styles.secondaryButton} onClick={() => setPlacing(null)}>
+                {ui("Cancel")}
+              </button>
+              <button className={styles.primaryButton} disabled={placing.id === placing.target || mutationBusy}>
+                {ui("Save changes")}
+              </button>
+            </div>
+          </form>
+        </TaskDialog>
+      )}
+      {listEditor && accessToken && canDelete && (
+        <BoardListDialog
+          token={accessToken}
+          slug={workspace.slug}
+          projectId={project.id}
+          list={listEditor === "new" ? null : listEditor}
+          onClose={() => setListEditor(null)}
+          onSaved={(saved) => {
+            setListEditor(null);
+            if (saved) setActiveList(saved.id);
+            if (filtered && listEditor === "new") applyFilters(emptyTaskFilters);
+            setReload((value) => value + 1);
+          }}
+        />
+      )}
       {creating && accessToken && (
         <TaskDialog
           title={ui("New task")}
@@ -1003,7 +1125,8 @@ export default function TasksPage() {
           busy={saving}
         >
           <TaskForm
-            initial={taskInput(undefined, creating)}
+            lists={lists}
+            initial={taskInput(undefined, creating.status, creating.id)}
             {...memberProps}
             onBusyChange={setSaving}
             onCancel={() => setCreating(null)}
@@ -1019,6 +1142,7 @@ export default function TasksPage() {
       {taskId && accessToken && !deleting && (
         <TaskDrawer
           key={taskId}
+          lists={lists}
           token={accessToken}
           slug={workspace.slug}
           projectId={project.id}
@@ -1082,29 +1206,29 @@ export default function TasksPage() {
             className={styles.form}
             onSubmit={(event) => {
               event.preventDefault();
-              void performMove(moving.task, moving.status, null, moving.first);
+              void performMove(moving.task, moving.listId, null, moving.first);
             }}
           >
             <fieldset className={styles.filterGroup}>
-              <legend>{ui("Status")}</legend>
-              {taskStatuses.map((status) => (
-                <label className={styles.radioOption} key={status.value}>
+              <legend>{ui("Board list")}</legend>
+              {lists.map((item) => (
+                <label className={styles.radioOption} key={item.id}>
                   <input
                     type="radio"
-                    name="move-task-status"
-                    value={status.value}
-                    checked={moving.status === status.value}
+                    name="move-task-list"
+                    value={item.id}
+                    checked={moving.listId === item.id}
                     disabled={mutationBusy}
                     onChange={() =>
                       setMoving(
                         (current) =>
-                          current && { ...current, status: status.value },
+                          current && { ...current, listId: item.id },
                       )
                     }
                   />
                   <span>
-                    <strong>{ui(status.label)}</strong>
-                    <small className={styles.hint}>{ui(status.description)}</small>
+                    <strong>{boardListName(item, ui)}</strong>
+                    <small className={styles.hint}>{ui(taskStatuses.find((status) => status.value === item.status)?.label ?? "")}</small>
                   </span>
                 </label>
               ))}

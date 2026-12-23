@@ -1,5 +1,13 @@
 
+from io import BytesIO
+
 from django.conf import settings
+from django.db.models import Q
+from django.http import Http404
+from django.shortcuts import get_object_or_404
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiParameter,
     OpenApiResponse,
@@ -7,15 +15,21 @@ from drf_spectacular.utils import (
     extend_schema_view,
 )
 
+from PIL import Image, ImageOps
 from rest_framework import (
     generics,
     permissions,
     status,
 )
+from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
+from accounts.validators import AVATAR_FORMATS
+from website.models import BlogComment, BlogImage
 from website.services import (
     create_contact_message,
+    get_public_blog_posts,
     get_public_blog_projection,
     get_public_sitemap_projection,
 )
@@ -39,6 +53,72 @@ BLOG_LANGUAGE = OpenApiParameter(
     "lang", str, enum=["en", "fa"], default="en",
     description="Language of the article content.",
 )
+
+
+class WebPImageRenderer(JSONRenderer):
+    media_type = "image/webp"
+    format = "webp"
+    render_style = "binary"
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        if isinstance(data, bytes):
+            return data
+        # Errors and OPTIONS retain the normal API response format.
+        renderer_context["response"]["Content-Type"] = "application/json"
+        return super().render(data, accepted_media_type, renderer_context)
+
+
+@method_decorator(never_cache, name="dispatch")
+class PublicBlogImageView(APIView):
+    authentication_classes = []
+    permission_classes = [permissions.AllowAny]
+    renderer_classes = [WebPImageRenderer]
+
+    @extend_schema(
+        tags=["Website"], operation_id="website_blog_image", auth=[],
+        responses={(200, "image/webp"): OpenApiTypes.BINARY, 404: OpenApiResponse(description="Image not published.")},
+    )
+    def get(self, request, image_id):
+        """Read a cover or illustration used by a publicly available article."""
+        images = BlogImage.objects.filter(post__in=get_public_blog_posts()).filter(
+            Q(is_cover=True)
+            | Q(post__content__contains=request.path)
+            | (~Q(post__title_fa="") & Q(post__content_fa__contains=request.path))
+        )
+        image = get_object_or_404(images.only("data"), pk=image_id)
+        return Response(bytes(image.data), headers={"X-Content-Type-Options": "nosniff"})
+
+
+@method_decorator(never_cache, name="dispatch")
+class BlogCommentAvatarView(APIView):
+    authentication_classes = []
+    permission_classes = [permissions.AllowAny]
+    renderer_classes = [WebPImageRenderer]
+
+    @extend_schema(
+        tags=["Website"], operation_id="website_blog_comment_avatar", auth=[],
+        responses={(200, "image/webp"): OpenApiTypes.BINARY, 404: OpenApiResponse(description="No public photo.")},
+    )
+    def get(self, request, comment_id):
+        """Return a thumbnail without exposing account IDs or the original upload."""
+        comments = BlogComment.objects.filter(
+            post__in=get_public_blog_posts(), is_visible=True,
+        ).select_related("author__profile").only("author__id", "author__profile__avatar")
+        avatar = get_object_or_404(comments, pk=comment_id).author_avatar
+        if not avatar:
+            raise Http404
+        try:
+            with avatar.open("rb") as source, Image.open(source, formats=AVATAR_FORMATS) as image:
+                # Legacy profile photos can include EXIF data or predate WebP normalization.
+                if max(image.size) > 4096:
+                    raise Http404
+                photo = ImageOps.fit(ImageOps.exif_transpose(image), (96, 96))
+                photo.info.clear()
+                output = BytesIO()
+                photo.save(output, "WEBP", quality=85, method=0)
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise Http404 from exc
+        return Response(output.getvalue(), headers={"X-Content-Type-Options": "nosniff"})
 
 
 class ContactMessageSubmitView(generics.GenericAPIView):

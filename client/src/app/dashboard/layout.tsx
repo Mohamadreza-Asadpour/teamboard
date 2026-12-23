@@ -25,6 +25,7 @@ import { useAuth } from "@/lib/auth";
 import { websitePath } from "@/lib/website";
 
 import styles from "./dashboard.module.css";
+import mobile from "./account-mobile.module.css";
 
 type DashboardLayoutProps = {
   children: ReactNode;
@@ -33,7 +34,7 @@ type DashboardLayoutProps = {
 function DashboardBrand() {
   const { locale, t } = useLocale();
   return (
-    <Link href={websitePath("/", locale)} className={styles.brand} aria-label={t("Public website", "وب‌سایت تیم‌برد")}>
+    <Link href={websitePath("/", locale)} className={styles.brand} aria-label={t("Public website", "وب‌سایت تیم بورد")}>
       <BrandWordmark locale={locale} />
     </Link>
   );
@@ -342,7 +343,7 @@ function DashboardShell({ children }: DashboardLayoutProps) {
   const initials = getInitials(user.first_name, user.last_name);
 
   const isProfile = pathname === "/dashboard/profile";
-  const isSecurity = pathname === "/dashboard/security";
+  const isSecurity = pathname.startsWith("/dashboard/security");
   const isSessions = pathname === "/dashboard/sessions";
   const home = websitePath("/", locale);
 
@@ -426,11 +427,10 @@ function DashboardShell({ children }: DashboardLayoutProps) {
         </div>
 
         <div className={styles.sidebarBottom}>
-          <PreferencesControls compact />
           <nav aria-label={t("Website and session", "وب‌سایت و نشست کاربری")}>
             {sessionActions}
           </nav>
-
+          <PreferencesControls compact expanded />
           <div className={styles.userSummary}>
             <Avatar
               className={styles.smallAvatar}
@@ -440,7 +440,7 @@ function DashboardShell({ children }: DashboardLayoutProps) {
 
             <div className={styles.userSummaryText}>
               <div className={styles.userName} dir="auto">
-                {user.first_name} {user.last_name}
+                {[user.first_name, user.last_name].filter(Boolean).join(" ") || user.email.split("@")[0]}
               </div>
               <div className={styles.userEmail}><bdi>{user.email}</bdi></div>
             </div>
@@ -474,7 +474,7 @@ function DashboardShell({ children }: DashboardLayoutProps) {
               }}>
               <summary ref={moreTrigger}>
                 {t("More", "بیشتر")}
-                <DesignIcon name="chevron-down" />
+                <DesignIcon name="more-horizontal" />
               </summary>
               <nav className={styles.moreItems} aria-label={t("Workspace options", "گزینه‌های فضای کاری")}>
                 <WorkspaceManagementNavigation workspaceBase={workspaceBase} pathname={pathname} canManageInvitations={canManageInvitations} />
@@ -484,8 +484,9 @@ function DashboardShell({ children }: DashboardLayoutProps) {
         </div>
       </header>
 
-      <main className={styles.main}>
-        {(isProfile || isSecurity || isSessions) && (
+      <main className={isSessions ? `${styles.main} ${mobile.sessionsMain}` : styles.main}>
+        {children}
+        {(isProfile || pathname === "/dashboard/security") && (
           <nav
             className={styles.mobileAccountNav}
             aria-label={t("Account navigation", "ناوبری حساب کاربری")}
@@ -511,7 +512,6 @@ function DashboardShell({ children }: DashboardLayoutProps) {
             {sessionActions}
           </nav>
         )}
-        {children}
       </main>
 
       <nav className={styles.mobileTabBar} aria-label={t("Dashboard", "داشبورد")}>
@@ -521,7 +521,7 @@ function DashboardShell({ children }: DashboardLayoutProps) {
         />
         <NavItem
           href="/dashboard/profile"
-          label={t("Account", "حساب کاربری")}
+          label={t("Account", "حساب")} accessibleLabel={t("Account", "حساب کاربری")}
           active={isProfile || isSecurity || isSessions}
           icon={<UserIcon />}
         />
