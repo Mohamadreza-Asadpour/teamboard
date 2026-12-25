@@ -46,7 +46,9 @@ test("AI identity creation, project membership, and member permissions", async (
     .click();
 
   await expect(
-    page.getByText("AI identity created successfully.", { exact: true }),
+    page.getByRole("status").filter({
+      hasText: "AI identity created successfully",
+    }),
   ).toBeVisible({ timeout: 15000 });
   await expect(
     page.getByText(identityName, { exact: true }).first(),
